@@ -33,7 +33,17 @@ import sys
 import os
 from datetime import datetime, timedelta
 from typing import Dict, List, Tuple, Optional
+
+from reportlab.lib.pagesizes import letter
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
+from reportlab.lib.units import inch
+from datetime import datetime
+import os
+
 import warnings
+
 warnings.filterwarnings('ignore')
 
 # Try to import ML libraries
@@ -1029,6 +1039,169 @@ class HabitGuardMLAnalyzer:
             print(error_msg)
             return error_msg
 
+# changes for the reports 
+class HabitGuardReports:
+    def __init__(self):
+        self.styles = getSampleStyleSheet()
+
+    def generate_pdf_report(self, analysis, output_file=None):
+        if not PDF_AVAILABLE:
+            return "❌ Error: reportlab not installed."
+        try:
+            if output_file is None:
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                output_file = f"habitguard_report_{timestamp}.pdf"
+            if not output_file.endswith('.pdf'):
+                output_file += '.pdf'
+            doc = SimpleDocTemplate(output_file, pagesize=letter)
+            story = []
+
+            # Title style
+            title_style = ParagraphStyle(
+                'title', parent=self.styles['Heading1'],
+                fontSize=24, textColor=colors.HexColor('#2563eb'),
+                spaceAfter=20, alignment=1)
+            story.append(Paragraph("📊 HabitGuard Usage Report", title_style))
+            story.append(Paragraph(f"Generated on {datetime.now().strftime('%B %d, %Y at %I:%M %p')}", self.styles['Normal']))
+            story.append(Spacer(1, 0.3 * inch))
+            
+            # Usage Summary
+            if 'summary' in analysis:
+                data = [
+                    ['Metric', 'Value'],
+                    ['Total Days', str(analysis['summary'].get('totalDays', 0))],
+                    ['Avg Daily Screen Time', f"{analysis['summary'].get('avgDailyScreenTime', 0):.1f} hours"],
+                    ['Total Screen Time', f"{analysis['summary'].get('totalScreenTime', 0):.1f} hours"],
+                    ['Avg Apps Per Day', f"{analysis['summary'].get('avgAppsPerDay', 0):.0f}"],
+                ]
+                table = Table(data, colWidths=[3*inch, 3*inch])
+                table.setStyle([
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2563eb')),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                    ('ALIGN', (0,0), (-1,-1), 'LEFT'),
+                    ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0,0), (-1,0), 12),
+                    ('BOTTOMPADDING', (0,0), (-1,0), 8),
+                    ('BACKGROUND', (0,1), (-1,-1), colors.beige),
+                    ('GRID', (0,0), (-1,-1), 1, colors.black),
+                ])
+                story.append(Paragraph("📋 Usage Summary", self.styles['Heading2']))
+                story.append(table)
+                story.append(Spacer(1, 0.2 * inch))
+            
+            # Behavior Classification
+            if 'patterns' in analysis:
+                bc = analysis['patterns'].get('behaviorClassification', {})
+                story.append(Paragraph("🏷️ Behavior Classification", self.styles['Heading2']))
+                story.append(Paragraph(f"Classification: {bc.get('category', 'N/A').replace('_', ' ').title()}", self.styles['Normal']))
+                story.append(Spacer(1, 0.2 * inch))
+                
+                if 'trends' in analysis['patterns']:
+                    trend = analysis['patterns']['trends'].get('trend', 'stable')
+                    story.append(Paragraph(f"Usage Trend: {trend.title()}", self.styles['Normal']))
+                    story.append(Spacer(1, 0.2 * inch))
+                
+                if 'weekdayVsWeekend' in analysis['patterns']:
+                    wvw = analysis['patterns']['weekdayVsWeekend']
+                    story.append(Paragraph(f"Weekday Avg: {wvw.get('weekday', 0):.1f}h | Weekend Avg: {wvw.get('weekend', 0):.1f}h", self.styles['Normal']))
+                    story.append(Spacer(1, 0.2 * inch))
+            
+            # Predictions for next 7 days
+            if 'predictions' in analysis and 'next_7_days' in analysis['predictions']:
+                story.append(Paragraph("🔮 7-Day Predictions", self.styles['Heading2']))
+                data = [['Date', 'Day Type', 'Predicted Screen Time']]
+                for pred in analysis['predictions']['next_7_days']:
+                    day_type = "🏖️ Weekend" if pred.get('isWeekend') else "💼 Weekday"
+                    data.append([pred.get('date', ''), day_type, f"{pred.get('predictedScreenTimeHours', 0):.1f}h"])
+                table = Table(data, colWidths=[2*inch, 2*inch, 2*inch])
+                table.setStyle([
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2563eb')),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                    ('ALIGN', (0,0), (-1,-1), 'CENTER'),
+                    ('FONTSIZE', (0,0), (-1,0), 11),
+                    ('GRID', (0,0), (-1,-1), 1, colors.black),
+                ])
+                story.append(table)
+                story.append(Spacer(1, 0.2 * inch))
+                
+                total_weekly = analysis['predictions'].get('weekly_prediction', 0)
+                story.append(Paragraph(f"📊 Predicted Weekly Total: {total_weekly:.1f} hours", self.styles['Normal']))
+                story.append(Spacer(1, 0.3 * inch))
+            
+            # Recommendations
+            if 'recommendations' in analysis:
+                story.append(Paragraph("💡 Personalized Recommendations", self.styles['Heading2']))
+                for i, rec in enumerate(analysis['recommendations'], 1):
+                    story.append(Paragraph(f"{i}. {rec}", self.styles['Normal']))
+                    story.append(Spacer(1, 0.1 * inch))
+            
+            # Build PDF
+            if output_file is None:
+                output_file = f"habitguard_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+            if not output_file.endswith('.pdf'):
+                output_file += '.pdf'
+            doc = SimpleDocTemplate(output_file, pagesize=letter)
+            doc.build(story)
+            print(f"✅ PDF report generated: {output_file}")
+            return output_file
+        except Exception as e:
+            return f"❌ Error generating PDF: {str(e)}"
+
+    def generate_txt_report(self, analysis, output_file=None):
+        try:
+            if output_file is None:
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                output_file = f"habitguard_report_{timestamp}.txt"
+            if not output_file.endswith('.txt'):
+                output_file += '.txt'
+            with open(output_file, 'w', encoding='utf-8') as f:
+                f.write("="*60 + "\n")
+                f.write("📊 HABITGUARD USAGE REPORT\n")
+                f.write("="*60 + "\n")
+                f.write(f"Generated: {datetime.now().strftime('%B %d, %Y at %I:%M %p')}\n")
+                f.write("="*60 + "\n\n")
+                
+                # Summary
+                if 'summary' in analysis:
+                    f.write("📋 Usage Summary\n")
+                    f.write("-"*60 + "\n")
+                    summary = analysis['summary']
+                    f.write(f"Total Days: {summary.get('totalDays',0)}\n")
+                    f.write(f"Avg Daily Screen Time: {summary.get('avgDailyScreenTime',0):.1f} hours\n")
+                    f.write(f"Total Screen Time: {summary.get('totalScreenTime',0):.1f} hours\n")
+                    f.write(f"Avg Apps Per Day: {summary.get('avgAppsPerDay',0):.0f}\n\n")
+                
+                # Behavior
+                if 'patterns' in analysis:
+                    f.write("🏷️ Behavior Analysis\n")
+                    b_class = analysis['patterns'].get('behaviorClassification', {}).get('category', 'unknown')
+                    f.write(f"Classification: {b_class.replace('_',' ').title()}\n")
+                    if 'trends' in analysis['patterns']:
+                        trend = analysis['patterns']['trends'].get('trend', 'stable')
+                        f.write(f"Trend: {trend.title()}\n")
+                f.write("\n")
+                
+                # Predictions
+                if 'predictions' in analysis and 'next_7_days' in analysis['predictions']:
+                    f.write("🔮 7-Day Predictions\n")
+                    for pred in analysis['predictions']['next_7_days']:
+                        day_type = "🏖️ Weekend" if pred.get('isWeekend') else "💼 Weekday"
+                        f.write(f"{pred.get('date')}: {pred.get('predictedScreenTimeHours', 0):.1f}h ({day_type})\n")
+                    total_weekly = analysis['predictions'].get('weekly_prediction', 0)
+                    f.write(f"Predicted Weekly Total: {total_weekly:.1f} hours\n\n")
+                
+                # Recommendations
+                if 'recommendations' in analysis:
+                    f.write("💡 Recommendations\n")
+                    for i, rec in enumerate(analysis['recommendations'], 1):
+                        f.write(f"{i}. {rec}\n")
+                f.write("="*60 + "\n")
+                f.write("This report was generated by HabitGuard ML Analyzer.\n")
+                f.write("Use these insights to improve your digital wellness.\n")
+            print(f"✅ Text report generated: {output_file}")
+            return output_file
+        except Exception as e:
+            return f"❌ Error generating text report: {str(e)}"
 
 def main():
     """Main function for command line usage"""
